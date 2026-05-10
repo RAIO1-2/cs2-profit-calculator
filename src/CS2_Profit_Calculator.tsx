@@ -2,7 +2,11 @@
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { TrendingUp, RefreshCw, Wifi, WifiOff, Plus, Trash2, ChevronDown, ChevronUp, Package, Layers, Ticket, ArrowUpRight, ArrowDownRight } from 'lucide-react';
+import { TrendingUp, RefreshCw, Wifi, WifiOff, Plus, Trash2, ChevronDown, ChevronUp, Package, Layers, Ticket, ArrowUpRight, ArrowDownRight, LogOut, Save } from 'lucide-react';
+import { User } from '@supabase/supabase-js';
+import { toast } from 'sonner';
+import { supabase } from './lib/supabase';
+import { HistorialInversiones } from './components/HistorialInversiones';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -16,6 +20,15 @@ interface WeaponEntry {
 }
 
 type RateStatus = 'loading' | 'live' | 'manual' | 'error';
+
+interface SaveData {
+  nombre_arma:    string;
+  costo_total_usd: number;
+  neto_steam_clp: number;
+  profit_usd:     number;
+  profit_clp:     number;
+  margen:         number;
+}
 
 interface RateState {
   value: number | '';
@@ -158,9 +171,11 @@ interface WeaponRowProps {
   onChange: (id: string, field: keyof WeaponEntry, val: string) => void;
   onRemove: (id: string) => void;
   canRemove: boolean;
+  onSave?: (data: SaveData) => Promise<void>;
 }
 
-function WeaponRow({ weapon, index, effectiveRate, onChange, onRemove, canRemove }: WeaponRowProps) {
+function WeaponRow({ weapon, index, effectiveRate, onChange, onRemove, canRemove, onSave }: WeaponRowProps) {
+  const [saving, setSaving] = React.useState(false);
   const rate = toNum(effectiveRate);
   const c = calcWeapon(weapon, rate);
   const profitColor = !c.hasData ? 'text-[#3a3a3a]' : c.profit > 0 ? 'text-[#00ffa3]' : 'text-[#ff4444]';
@@ -296,6 +311,27 @@ function WeaponRow({ weapon, index, effectiveRate, onChange, onRemove, canRemove
               <p className={`text-xs font-black font-mono mt-0.5 ${profitColor} opacity-60`}>
                 {fmt.pct(c.pct)}
               </p>
+            )}
+            {c.hasData && onSave && (
+              <button
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  await onSave({
+                    nombre_arma:     weapon.name || `Arma #${index + 1}`,
+                    costo_total_usd: Math.round(c.cost   * 100) / 100,
+                    neto_steam_clp:  Math.round(c.net    * rate),
+                    profit_usd:      Math.round(c.profit * 100) / 100,
+                    profit_clp:      Math.round(c.profit * rate),
+                    margen:          Math.round(c.pct    * 100) / 100,
+                  });
+                  setSaving(false);
+                }}
+                className="mt-3 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1a1a1a] border border-[#2a2a2a] text-[10px] font-bold text-[#4b5563] hover:border-[#00ffa3]/40 hover:text-[#00ffa3] disabled:opacity-30 disabled:cursor-wait transition-all w-full justify-center"
+              >
+                <Save className={`w-3 h-3 ${saving ? 'animate-pulse' : ''}`} />
+                {saving ? 'Guardando...' : 'Guardar'}
+              </button>
             )}
           </div>
         </div>
@@ -721,7 +757,9 @@ function CashOutModule({ saldoDisponibleCLP, inversionInicialUSD, numRate }: Cas
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
-const CS2ProfitCalculator: React.FC = () => {
+interface CS2ProfitCalculatorProps { user: User; }
+
+const CS2ProfitCalculator: React.FC<CS2ProfitCalculatorProps> = ({ user }) => {
   const [weapons, setWeapons] = useState<WeaponEntry[]>([newWeapon()]);
   const { rate, effectiveRate, fetchRate, showManual, setShowManual, setManual } = useCurrencyRate();
 
@@ -770,18 +808,47 @@ const CS2ProfitCalculator: React.FC = () => {
     return { netoSteamCLP, netoVentaCLP, saldoInicial, dineroFinal };
   }, [summary.totalNet, numRate, precioPase, precioVentaCaja, saldoInicialSteam]);
 
+  // ─── Supabase handlers ──────────────────────────────────────────────────────
+
+  const handleSaveWeapon = async (data: SaveData) => {
+    const { error } = await supabase.from('inversiones').insert({ user_id: user.id, ...data });
+    if (error) {
+      toast.error('Error al guardar. Intentá de nuevo.');
+    } else {
+      toast.success('💾 Inversión guardada con éxito');
+    }
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+  };
+
   return (
     <div className="min-h-screen bg-[#050505] text-[#fafafa] p-4 md:p-8 font-sans">
 
       {/* Header */}
       <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }} className="mb-8">
-        <div className="flex items-end gap-4 mb-1">
-          <h1 className="text-5xl md:text-7xl font-black tracking-tight leading-none">
-            CS2 <span className="text-[#00ffa3]">Profit</span>
-          </h1>
-          <span className="mb-1 text-sm font-light text-[#4b5563] tracking-widest uppercase">Calculator</span>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <div className="flex items-end gap-4 mb-1">
+              <h1 className="text-5xl md:text-7xl font-black tracking-tight leading-none">
+                CS2 <span className="text-[#00ffa3]">Profit</span>
+              </h1>
+              <span className="mb-1 text-sm font-light text-[#4b5563] tracking-widest uppercase">Calculator</span>
+            </div>
+            <p className="text-[#4b5563] text-sm">
+              Compra en páginas externas · Vende en Steam
+              <span className="ml-2 text-[#3a3a3a]">· {user.email}</span>
+            </p>
+          </div>
+          <button
+            onClick={handleLogout}
+            className="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0f0f0f] border border-[#2a2a2a] text-xs text-[#4b5563] hover:border-[#ff4444]/40 hover:text-[#ff4444] transition-all mt-1"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:block">Salir</span>
+          </button>
         </div>
-        <p className="text-[#4b5563] text-sm">Compra en páginas externas · Vende en Steam</p>
       </motion.div>
 
       {/* Tipo de cambio — solo el rate, sin comisiones */}
@@ -882,6 +949,7 @@ const CS2ProfitCalculator: React.FC = () => {
               onChange={handleChange}
               onRemove={removeWeapon}
               canRemove={weapons.length > 1}
+              onSave={handleSaveWeapon}
             />
           ))}
         </AnimatePresence>
@@ -1032,7 +1100,10 @@ const CS2ProfitCalculator: React.FC = () => {
         )}
       </AnimatePresence>
 
-      <p className="text-center text-[10px] text-[#2a2a2a] mt-6">
+      {/* Historial de inversiones del usuario */}
+      <HistorialInversiones user={user} />
+
+      <p className="text-center text-[10px] text-[#2a2a2a] mt-6 mb-2">
         Profit = (CLP ÷ cambio) × (1 − comisión Steam%) − precio ext. × (1 + comisión ext.%)
       </p>
     </div>
