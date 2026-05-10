@@ -74,6 +74,7 @@ export function AuthScreen() {
                 },
               },
             }}
+            redirectTo="https://cs2-profit-calculator.vercel.app"
             providers={[]}
             localization={{
               variables: {
